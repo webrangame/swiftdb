@@ -1,0 +1,3 @@
+SwiftDB is an experimental open-source embedded document database.
+Third-party dependency notices are provided by their respective authors and
+licenses; consult Cargo.lock and dependency metadata when distributing builds.

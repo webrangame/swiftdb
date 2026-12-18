@@ -1,0 +1,6 @@
+/target
+/data
+*.swdb
+*.swdb-*
+.env
+.DS_Store

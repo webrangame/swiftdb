@@ -1,0 +1,17 @@
+name: Feature request
+description: Propose a SwiftDB capability
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What user need is not currently met?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Describe the behavior you want and any compatibility implications.
+    validations:
+      required: true

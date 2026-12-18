@@ -1,0 +1,17 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "SwiftDB: Docker build and test",
+			"type": "shell",
+			"command": "docker",
+			"args": [
+				"compose",
+				"build"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

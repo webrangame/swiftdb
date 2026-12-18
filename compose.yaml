@@ -1,0 +1,10 @@
+services:
+  swiftdb:
+    image: swiftdb:local
+    build:
+      context: .
+    user: "${SWIFTDB_UID:-1000}:${SWIFTDB_GID:-1000}"
+    volumes:
+      - ./data:/data
+    entrypoint: ["swiftdb"]
+    command: ["app.swdb", "list"]
