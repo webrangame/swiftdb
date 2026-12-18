@@ -288,6 +288,8 @@ Never copy a library built for one OS or CPU architecture to another.
 - [ ] Free all SwiftDB response strings and close all successful handles.
 - [ ] Stop the owning application before copying a database file; online
       backup and restore tools are not implemented.
+- [ ] For migration, require SwiftDB to publish a complete destination atomically;
+      verify no temporary `.swiftdb-migration-*` files remain after failure.
 - [ ] Use the encrypted-open API for sensitive data and keep its 32-byte key
       outside the database, source code, and backups.
 - [ ] Treat plaintext source files and backups as sensitive after migration;
@@ -305,8 +307,9 @@ Never copy a library built for one OS or CPU architecture to another.
   bounded-memory query engine.
 - Queries are collection scans for top-level equality only; secondary indexes,
   joins, and a general query language are absent.
-- The append-only log has no compaction, so file size grows with updates and
-  deletes.
+- Legacy v1-v3 logs grow with updates and deletes until offline compaction.
+  Plaintext `compact()` rewrites them to the v4 page tree; encrypted
+  compaction retains v3.
 - Encryption at rest is opt-in and has not been independently reviewed; there
   is no key rotation, replication, online backup, validated network-filesystem
   locking, or remote server mode.

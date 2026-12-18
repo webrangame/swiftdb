@@ -1,6 +1,7 @@
 use crate::{
     Error, Result,
     encryption::{EncryptionContext, EncryptionKey, NONCE_SIZE, TAG_SIZE, random_nonce},
+    page_tree,
 };
 use chacha20poly1305::{
     XNonce,
@@ -30,6 +31,7 @@ const MAX_KEY_SIZE: usize = 1_048_576;
 const PLAINTEXT_FORMAT_VERSION: u16 = 1;
 const LEGACY_ENCRYPTED_FORMAT_VERSION: u16 = 2;
 const ENCRYPTED_FORMAT_VERSION: u16 = 3;
+const MAX_SUPPORTED_FORMAT_VERSION: u16 = 4;
 pub const FORMAT_VERSION: u16 = ENCRYPTED_FORMAT_VERSION;
 pub const MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
 const BEGIN: u8 = 1;
@@ -41,6 +43,7 @@ pub(super) struct Recovery {
     pub(super) documents: BTreeMap<String, Value>,
     pub(super) next_transaction_id: u64,
     pub(super) encryption: Option<EncryptionContext>,
+    pub(super) page_tree_state: Option<page_tree::State>,
 }
 
 struct DecodedFrame {
@@ -75,6 +78,7 @@ pub(super) fn recover(
             documents: BTreeMap::new(),
             next_transaction_id: 1,
             encryption,
+            page_tree_state: None,
         });
     }
 
@@ -88,6 +92,20 @@ pub(super) fn recover(
         return Err(Error::Corruption("invalid file magic".into()));
     }
     let version = u16::from_le_bytes([prefix[4], prefix[5]]);
+
+    if version == 4 {
+        if key.is_some() {
+            return Err(Error::EncryptionModeMismatch);
+        }
+        let (documents, state) = page_tree::recover(file)?;
+        file.seek(SeekFrom::End(0))?;
+        return Ok(Recovery {
+            documents,
+            next_transaction_id: 1,
+            encryption: None,
+            page_tree_state: Some(state),
+        });
+    }
 
     let (mut offset, mut encryption) = match version {
         PLAINTEXT_FORMAT_VERSION => {
@@ -139,7 +157,7 @@ pub(super) fn recover(
         found => {
             return Err(Error::UnsupportedVersion {
                 found,
-                supported: FORMAT_VERSION,
+                supported: MAX_SUPPORTED_FORMAT_VERSION,
             });
         }
     };
@@ -247,6 +265,7 @@ pub(super) fn recover(
         documents,
         next_transaction_id: highest_transaction_id.saturating_add(1).max(1),
         encryption,
+        page_tree_state: None,
     })
 }
 

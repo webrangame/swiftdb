@@ -11,9 +11,9 @@ parentheses show Criterion's lower and upper estimates from the same run.
 
 | Workload | SwiftDB | SQLite |
 | --- | ---: | ---: |
-| 32 independent durable inserts | 3.006 K/s (2.922–3.089 K/s) | 547/s (450–670/s) |
-| 1,000 inserts in one transaction | 396.4 K/s (380.5–409.0 K/s) | 348.9 K/s (323.4–379.3 K/s) |
-| 1,000 warmed point reads | 4.478 M/s (4.380–4.602 M/s) | 401.7 K/s (396.1–406.3 K/s) |
+| 32 independent durable inserts | 2.915 K/s (2.808–3.038 K/s) | 501/s (401–649/s) |
+| 1,000 inserts in one transaction | 288.8 K/s (228.0–372.3 K/s) | 219.2 K/s (173.5–310.9 K/s) |
+| 1,000 warmed point reads | 2.553 M/s (1.872–3.758 M/s) | 467.3 K/s (461.6–471.2 K/s) |
 
 SwiftDB's warm-read result reflects its current architecture: opening a database
 loads all documents into an in-memory `BTreeMap`. SQLite serves the same
@@ -41,15 +41,15 @@ interpreted as a general SQLite speed comparison.
   are created under the current directory so they use the same local filesystem
   as the repository.
 - Criterion used 20 samples, a 1-second warm-up, and a 3-second measurement
-  time. SQLite's independent-write samples had notable variance and outliers,
-  so that result is especially sensitive to machine activity. Use an otherwise
-  idle machine for more comparable reruns.
+  time. Both write benchmarks had notable variance and outliers in this run,
+  so those results are especially sensitive to machine activity. Use an
+  otherwise idle machine for more comparable reruns.
 
 ## Environment
 
 - Host: Intel Core Ultra 7 258V, Ubuntu 26.04.1, Linux 7.0.0-48-generic
 - Storage: WD PC SN5000S NVMe on ext4
-- Benchmark container: Debian 12, Rust/Cargo 1.88.0, GCC 12.2
+- Rust/Cargo: 1.100.1; GCC: 15.2.0
 - SwiftDB Rust crate: 0.1.0; SQLite: 3.46.0
 
 ## Rerun

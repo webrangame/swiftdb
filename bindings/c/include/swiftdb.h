@@ -39,6 +39,35 @@ char *swiftdb_migrate_to_encrypted(
     const uint8_t *key,
     size_t key_len);
 
+/* Verify and copy an encrypted database to a new backup file. */
+char *swiftdb_backup_encrypted(
+    const char *source,
+    const char *backup,
+    const uint8_t *key,
+    size_t key_len);
+
+/* Verify and restore an encrypted backup to a new destination. */
+char *swiftdb_restore_encrypted(
+    const char *backup,
+    const char *destination,
+    const uint8_t *key,
+    size_t key_len);
+
+/* Re-encrypt an offline database under a new 32-byte key. */
+char *swiftdb_rotate_encryption(
+    const char *source,
+    const char *destination,
+    const uint8_t *old_key,
+    size_t old_key_len,
+    const uint8_t *new_key,
+    size_t new_key_len);
+
+/* Rebuild an offline encrypted database to remove superseded log frames. */
+char *swiftdb_compact_encrypted(
+    const char *path,
+    const uint8_t *key,
+    size_t key_len);
+
 /*
  * Execute a JSON request using the returned numeric handle.
  * The command/result schema is documented in docs/INTEROP.md.

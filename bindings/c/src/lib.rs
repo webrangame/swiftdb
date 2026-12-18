@@ -86,6 +86,14 @@ enum Request {
         field: String,
         value: Value,
     },
+    CreateIndex {
+        collection: String,
+        field: String,
+    },
+    DropIndex {
+        collection: String,
+        field: String,
+    },
     Transaction {
         operations: Vec<Mutation>,
     },
@@ -184,6 +192,119 @@ pub unsafe extern "C" fn swiftdb_migrate_to_encrypted(
         }
         Database::migrate_to_encrypted(&source, &destination, &key[..])
             .map_err(|error| error.to_string())?;
+        Ok(Value::Null)
+    })
+}
+
+/// Create a verified backup of an encrypted database.
+///
+/// # Safety
+/// All string pointers must be null-terminated UTF-8 C strings. `key` must point
+/// to exactly `key_len` readable bytes, and `key_len` must be 32.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftdb_backup_encrypted(
+    source: *const c_char,
+    backup: *const c_char,
+    key: *const u8,
+    key_len: usize,
+) -> *mut c_char {
+    boundary(|| {
+        let source = resolve_path(&unsafe { read_c_string(source, "source")? })?;
+        let backup = resolve_path(&unsafe { read_c_string(backup, "backup")? })?;
+        let key = Zeroizing::new(unsafe { read_encryption_key(key, key_len)? });
+        let registry = registry()
+            .lock()
+            .map_err(|_| "database handle registry is poisoned".to_owned())?;
+        if registry.paths.contains_key(&source) || registry.paths.contains_key(&backup) {
+            return Err("cannot back up or restore an open database".to_owned());
+        }
+        Database::backup_encrypted(&source, &backup, &key[..])
+            .map_err(|error| error.to_string())?;
+        Ok(Value::Null)
+    })
+}
+
+/// Restore an encrypted backup to a new destination.
+///
+/// # Safety
+/// All string pointers must be null-terminated UTF-8 C strings. `key` must point
+/// to exactly `key_len` readable bytes, and `key_len` must be 32.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftdb_restore_encrypted(
+    backup: *const c_char,
+    destination: *const c_char,
+    key: *const u8,
+    key_len: usize,
+) -> *mut c_char {
+    boundary(|| {
+        let backup = resolve_path(&unsafe { read_c_string(backup, "backup")? })?;
+        let destination = resolve_path(&unsafe { read_c_string(destination, "destination")? })?;
+        let key = Zeroizing::new(unsafe { read_encryption_key(key, key_len)? });
+        let registry = registry()
+            .lock()
+            .map_err(|_| "database handle registry is poisoned".to_owned())?;
+        if registry.paths.contains_key(&backup) || registry.paths.contains_key(&destination) {
+            return Err("cannot back up or restore an open database".to_owned());
+        }
+        Database::restore_encrypted(&backup, &destination, &key[..])
+            .map_err(|error| error.to_string())?;
+        Ok(Value::Null)
+    })
+}
+
+/// Re-encrypt an offline database under a new key.
+///
+/// # Safety
+/// All string pointers must be null-terminated UTF-8 C strings. Both key pointers
+/// must point to exactly their corresponding key lengths, and both lengths must
+/// be 32.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftdb_rotate_encryption(
+    source: *const c_char,
+    destination: *const c_char,
+    old_key: *const u8,
+    old_key_len: usize,
+    new_key: *const u8,
+    new_key_len: usize,
+) -> *mut c_char {
+    boundary(|| {
+        let source = resolve_path(&unsafe { read_c_string(source, "source")? })?;
+        let destination = resolve_path(&unsafe { read_c_string(destination, "destination")? })?;
+        let old_key = Zeroizing::new(unsafe { read_encryption_key(old_key, old_key_len)? });
+        let new_key = Zeroizing::new(unsafe { read_encryption_key(new_key, new_key_len)? });
+        let registry = registry()
+            .lock()
+            .map_err(|_| "database handle registry is poisoned".to_owned())?;
+        if registry.paths.contains_key(&source) || registry.paths.contains_key(&destination) {
+            return Err("cannot rotate an open database".to_owned());
+        }
+        Database::rotate_encryption(&source, &destination, &old_key[..], &new_key[..])
+            .map_err(|error| error.to_string())?;
+        Ok(Value::Null)
+    })
+}
+
+/// Compact an offline encrypted database.
+///
+/// # Safety
+/// `path` must be a null-terminated UTF-8 C string. `key` must point to exactly
+/// `key_len` readable bytes, and `key_len` must be 32.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftdb_compact_encrypted(
+    path: *const c_char,
+    key: *const u8,
+    key_len: usize,
+) -> *mut c_char {
+    boundary(|| {
+        let path = resolve_path(&unsafe { read_c_string(path, "path")? })?;
+        let key = Zeroizing::new(unsafe { read_encryption_key(key, key_len)? });
+        let registry = registry()
+            .lock()
+            .map_err(|_| "database handle registry is poisoned".to_owned())?;
+        if registry.paths.contains_key(&path) {
+            return Err("cannot compact an open database".to_owned());
+        }
+        Database::compact_encrypted(&path, &key[..]).map_err(|error| error.to_string())?;
         Ok(Value::Null)
     })
 }
@@ -399,6 +520,24 @@ fn execute(database: &Database, request: Request) -> Result<Value, String> {
                 .into_iter()
                 .map(|(id, document)| json!({"id": id, "document": document}))
                 .collect())
+        }
+        Request::CreateIndex { collection, field } => {
+            let collection = database
+                .collection(collection)
+                .map_err(|error| error.to_string())?;
+            collection
+                .create_index(&field)
+                .map_err(|error| error.to_string())?;
+            Ok(Value::Null)
+        }
+        Request::DropIndex { collection, field } => {
+            let collection = database
+                .collection(collection)
+                .map_err(|error| error.to_string())?;
+            collection
+                .drop_index(&field)
+                .map_err(|error| error.to_string())?;
+            Ok(Value::Null)
         }
         Request::Transaction { operations } => database
             .transaction(|transaction| {
@@ -802,6 +941,102 @@ mod tests {
                 .unwrap()
         );
         unsafe { take_response(swiftdb_close(handle)) };
+    }
+
+    #[test]
+    fn c_abi_supports_indexes_backup_rotation_restore_and_compaction() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("source.swdb");
+        let backup = directory.path().join("backup.swdb");
+        let rotated = directory.path().join("rotated.swdb");
+        let restored = directory.path().join("restored.swdb");
+        let old_key = [0x41; ENCRYPTION_KEY_SIZE];
+        let new_key = [0x42; ENCRYPTION_KEY_SIZE];
+
+        let handle = open_encrypted(source.as_os_str(), &old_key);
+        assert!(
+            unsafe {
+                call(
+                    handle,
+                    json!({
+                        "op": "insert",
+                        "collection": "users",
+                        "id": "u1",
+                        "document": {"name": "Ada"}
+                    }),
+                )
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            unsafe {
+                call(
+                    handle,
+                    json!({"op": "create_index", "collection": "users", "field": "name"}),
+                )
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+        unsafe { take_response(swiftdb_close(handle)) };
+
+        let source_c = CString::new(source.to_str().unwrap()).unwrap();
+        let backup_c = CString::new(backup.to_str().unwrap()).unwrap();
+        let rotated_c = CString::new(rotated.to_str().unwrap()).unwrap();
+        let restored_c = CString::new(restored.to_str().unwrap()).unwrap();
+        let old_key_ptr = old_key.as_ptr();
+        let new_key_ptr = new_key.as_ptr();
+
+        assert!(
+            unsafe {
+                take_response(swiftdb_backup_encrypted(
+                    source_c.as_ptr(),
+                    backup_c.as_ptr(),
+                    old_key_ptr,
+                    old_key.len(),
+                ))
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            unsafe {
+                take_response(swiftdb_rotate_encryption(
+                    source_c.as_ptr(),
+                    rotated_c.as_ptr(),
+                    old_key_ptr,
+                    old_key.len(),
+                    new_key_ptr,
+                    new_key.len(),
+                ))
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            unsafe {
+                take_response(swiftdb_restore_encrypted(
+                    backup_c.as_ptr(),
+                    restored_c.as_ptr(),
+                    old_key_ptr,
+                    old_key.len(),
+                ))
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            unsafe {
+                take_response(swiftdb_compact_encrypted(
+                    rotated_c.as_ptr(),
+                    new_key_ptr,
+                    new_key.len(),
+                ))
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
     }
 
     #[test]

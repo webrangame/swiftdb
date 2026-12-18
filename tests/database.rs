@@ -33,6 +33,62 @@ fn persists_typed_documents_across_reopen() {
 }
 
 #[test]
+fn plaintext_compaction_publishes_page_tree_and_supports_copy_on_write_mutations() {
+    const PAGE_SIZE: usize = 4096;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("compacted.swdb");
+    let database = Database::open(&path).unwrap();
+    for index in 0..240 {
+        database
+            .put(
+                format!("key-{index:04}"),
+                &serde_json::json!({ "index": index, "payload": "x".repeat(80) }),
+            )
+            .unwrap();
+    }
+    database.put("key-0001", &"large".repeat(3000)).unwrap();
+    database.delete("key-0002").unwrap();
+    drop(database);
+
+    Database::compact(&path).unwrap();
+    let compacted_bytes = std::fs::read(&path).unwrap();
+    assert_eq!(&compacted_bytes[..4], b"SWDB");
+    assert_eq!(
+        u16::from_le_bytes(compacted_bytes[4..6].try_into().unwrap()),
+        4
+    );
+    assert_eq!(
+        u32::from_le_bytes(compacted_bytes[8..12].try_into().unwrap()),
+        PAGE_SIZE as u32
+    );
+    assert_eq!(compacted_bytes.len() % PAGE_SIZE, 0);
+
+    let database = Database::open(&path).unwrap();
+    assert_eq!(
+        database.get::<String>("key-0001").unwrap(),
+        Some("large".repeat(3000))
+    );
+    assert_eq!(database.get::<serde_json::Value>("key-0002").unwrap(), None);
+    database.put("key-0001", &"updated").unwrap();
+    database.delete("key-0003").unwrap();
+    drop(database);
+
+    let database = Database::open(path).unwrap();
+    assert_eq!(
+        database.get::<String>("key-0001").unwrap(),
+        Some("updated".to_owned())
+    );
+    assert_eq!(database.get::<serde_json::Value>("key-0003").unwrap(), None);
+    assert_eq!(
+        database
+            .get::<serde_json::Value>("key-0239")
+            .unwrap()
+            .unwrap()["index"],
+        239
+    );
+}
+
+#[test]
 fn database_file_is_exclusively_locked_until_its_last_handle_is_dropped() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("locked.swdb");
@@ -498,4 +554,190 @@ fn migration_rejects_a_source_owned_by_an_open_database() {
         Err(Error::DatabaseLocked)
     ));
     assert!(!encrypted_path.exists());
+}
+
+#[test]
+fn recovery_handles_every_truncation_boundary_in_a_transaction() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("plaintext-crash.swdb");
+    let db = Database::open(&path).unwrap();
+    db.put("committed", &"yes").unwrap();
+    drop(db);
+
+    let bytes = std::fs::read(&path).unwrap();
+    let commit_offset = bytes.len() - 17 - 4;
+
+    for cut in 12..=bytes.len() {
+        std::fs::write(&path, &bytes[..cut]).unwrap();
+        match Database::open(&path) {
+            Ok(recovered) => {
+                let value = recovered.get::<String>("committed").unwrap();
+                assert_eq!(
+                    value,
+                    (cut >= bytes.len()).then_some("yes".to_owned()),
+                    "unexpected result at truncation {cut}"
+                );
+            }
+            Err(Error::Corruption(_)) => {}
+            Err(error) => panic!("unexpected recovery error at truncation {cut}: {error}"),
+        }
+    }
+
+    assert!(commit_offset < bytes.len());
+}
+
+#[test]
+fn migration_leaves_no_temporary_destination_or_partial_file() {
+    let dir = tempdir().unwrap();
+    let source_path = dir.path().join("source.swdb");
+    let encrypted_path = dir.path().join("destination.swdb");
+    let db = Database::open(&source_path).unwrap();
+    db.put("value", &"preserved").unwrap();
+    drop(db);
+
+    Database::migrate_to_encrypted(&source_path, &encrypted_path, &encryption_key(0x6c)).unwrap();
+
+    assert!(encrypted_path.exists());
+    assert!(
+        !std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .contains("swiftdb-migration"))
+    );
+}
+
+#[test]
+fn secondary_index_returns_correct_matches() {
+    let dir = tempdir().unwrap();
+    let db = Database::open(dir.path().join("index.swdb")).unwrap();
+    let users = db.collection("users").unwrap();
+    users.insert("1", &user("Ada")).unwrap();
+    users.insert("2", &user("Grace")).unwrap();
+    users.create_index("name").unwrap();
+
+    assert_eq!(
+        users
+            .find_by("name", &serde_json::json!("Ada"))
+            .unwrap()
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["1"]
+    );
+
+    users.replace("1", &user("Grace")).unwrap();
+    assert_eq!(
+        users
+            .find_by("name", &serde_json::json!("Ada"))
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn secondary_index_definitions_survive_reopen_and_compaction() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("persistent-index.swdb");
+    let database = Database::open(&path).unwrap();
+    let users = database.collection("users").unwrap();
+    users.insert("1", &user("Ada")).unwrap();
+    users.insert("2", &user("Grace")).unwrap();
+    users.create_index("name").unwrap();
+    drop(users);
+    drop(database);
+
+    let reopened = Database::open(&path).unwrap();
+    let users = reopened.collection("users").unwrap();
+    assert_eq!(
+        users
+            .find_by("name", &serde_json::json!("Ada"))
+            .unwrap()
+            .len(),
+        1
+    );
+    users.replace("2", &user("Ada")).unwrap();
+    assert_eq!(
+        users
+            .find_by("name", &serde_json::json!("Ada"))
+            .unwrap()
+            .len(),
+        2
+    );
+    drop(users);
+    drop(reopened);
+
+    Database::compact(&path).unwrap();
+    let compacted = Database::open(&path).unwrap();
+    let users = compacted.collection("users").unwrap();
+    assert_eq!(
+        users
+            .find_by("name", &serde_json::json!("Ada"))
+            .unwrap()
+            .len(),
+        2
+    );
+    drop(users);
+    drop(compacted);
+
+    let reopened = Database::open(&path).unwrap();
+    let users = reopened.collection("users").unwrap();
+    users.replace("1", &user("Ada")).unwrap();
+    assert_eq!(
+        users
+            .find_by("name", &serde_json::json!("Ada"))
+            .unwrap()
+            .len(),
+        2
+    );
+    users.drop_index("name").unwrap();
+    drop(users);
+    drop(reopened);
+
+    let reopened = Database::open(&path).unwrap();
+    assert_eq!(
+        reopened
+            .collection("users")
+            .unwrap()
+            .find_by("name", &serde_json::json!("Ada"))
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn encrypted_backup_rotation_restore_and_compaction() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("source.swdb");
+    let backup = dir.path().join("backup.swdb");
+    let rotated = dir.path().join("rotated.swdb");
+    let restored = dir.path().join("restored.swdb");
+    let old_key = encryption_key(0x31);
+    let new_key = encryption_key(0x32);
+
+    let db = Database::open_encrypted(&source, &old_key).unwrap();
+    db.put("value", &"secret").unwrap();
+    drop(db);
+
+    Database::backup_encrypted(&source, &backup, &old_key).unwrap();
+    Database::rotate_encryption(&source, &rotated, &old_key, &new_key).unwrap();
+    Database::restore_encrypted(&backup, &restored, &old_key).unwrap();
+
+    let rotated_db = Database::open_encrypted(&rotated, &new_key).unwrap();
+    assert_eq!(
+        rotated_db.get::<String>("value").unwrap(),
+        Some("secret".to_owned())
+    );
+    drop(rotated_db);
+
+    Database::compact_encrypted(&rotated, &new_key).unwrap();
+    let compacted = Database::open_encrypted(&rotated, &new_key).unwrap();
+    assert_eq!(
+        compacted.get::<String>("value").unwrap(),
+        Some("secret".to_owned())
+    );
 }

@@ -7,6 +7,7 @@ pub const ENCRYPTION_KEY_SIZE: usize = 32;
 pub(crate) const NONCE_SIZE: usize = 24;
 pub(crate) const TAG_SIZE: usize = 16;
 
+#[derive(Clone)]
 pub(crate) struct EncryptionKey(Zeroizing<[u8; ENCRYPTION_KEY_SIZE]>);
 
 impl EncryptionKey {

@@ -1,8 +1,9 @@
 # SwiftDB file formats
 
 SwiftDB supports the original plaintext format (v1), legacy encrypted format
-(v2), and current encrypted format (v3). New encrypted files use v3. Readers
-reject unknown versions and malformed complete records. All formats use an
+(v2), current encrypted format (v3), and a plaintext page-tree format (v4)
+written by offline compaction. New encrypted files use v3. Readers reject
+unknown versions and malformed complete records. Formats v1-v3 use an
 append-only transaction log.
 
 ## Format v1: plaintext
@@ -88,6 +89,37 @@ The authenticated associated data is the random file identifier followed by
 the complete frame header, including the sequence number. Readers reject gaps,
 duplicates, and reordered frames. The sequence number is visible. Record
 types, transaction IDs, document keys, and document values remain encrypted.
+
+## Format v4: plaintext copy-on-write B+Tree
+
+`Database::compact` writes a v4 file. `Database::open` continues to create
+v1 files; an opened v4 file remains writable and each committed mutation
+publishes a new tree root. Encrypted compaction remains v3.
+
+The file consists of 4096-byte pages. Page 0 is the superblock:
+
+| Offset | Width | Meaning |
+|---:|---:|---|
+| 0 | 4 | ASCII `SWDB` |
+| 4 | 2 | Format version (`4`) |
+| 6 | 2 | Reserved; zero |
+| 8 | 4 | Page size (`4096`) |
+| 12 | 4 | Reserved; zero |
+| 16 | 32 | Root publication slot 0 |
+| 48 | 32 | Root publication slot 1 |
+
+Each root slot stores a generation, root page number (zero means empty),
+allocated page count, CRC32C over the first 24 slot bytes, and four reserved
+zero bytes. Pages 1 onward are allocated append-only. Leaf pages contain
+ordered keys and references to JSON-value overflow pages; internal pages hold
+ordered separator keys and child-page references. All pages carry CRC32C.
+
+For a commit, new overflow, leaf, and internal pages are written and synced
+before the alternate root slot is written and synced. Recovery selects the
+highest-generation valid slot, so an incomplete slot publication leaves the
+previous root usable. Old pages are retained until offline compaction rewrites
+the reachable documents into a fresh file. This format is plaintext and its
+checksums detect accidental corruption only; they do not authenticate data.
 
 ## Transaction and recovery semantics
 

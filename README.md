@@ -2,17 +2,18 @@
 
 SwiftDB is an experimental embedded JSON document database written in Rust.
 It currently provides collections, document IDs, typed CRUD, transactions,
-top-level field equality scans, a small command-line interface, and a
-checksummed append-only transaction log. A versioned C ABI with JSON messages
-lets native FFI clients in Python, Node.js, Go, PHP, Java, and .NET use the
-same engine. A Python example is included, and the experimental Node.js SDK is
+top-level field equality scans, a small command-line interface, checksummed
+v1-v3 append-only logs, and compacted v4 page storage. A versioned C ABI with
+JSON messages lets native FFI clients in Python, Node.js, Go, PHP, Java, and
+.NET use the same engine. A Python example is included, and the experimental Node.js SDK is
 published as `@itranga/swiftdb-node` and documented in
 [`bindings/node`](bindings/node/README.md). Other official per-language SDK
 packages are not published yet. SwiftDB aims to provide familiar local
 database persistence without SQL: collections and JSON documents replace
 tables and rows. SwiftDB does not wrap SQLite. It is not production-ready:
-encrypted storage is experimental and unaudited, and indexed queries,
-compaction, and a copy-on-write B+Tree are not implemented.
+encrypted storage is experimental and unaudited. Plaintext `compact()` writes
+a v4 copy-on-write B+Tree; v1-v3 logs and encrypted compaction retain their
+existing formats.
 
 ## Requirements
 
@@ -174,9 +175,9 @@ A local Rust API comparison with SQLite, run on 2026-12-18, measured:
 
 | Workload | SwiftDB | SQLite |
 | --- | ---: | ---: |
-| 32 independent durable inserts | 3.006 K/s | 547/s |
-| 1,000 inserts per transaction | 396.4 K/s | 348.9 K/s |
-| 1,000 warmed point reads | 4.478 M/s | 401.7 K/s |
+| 32 independent durable inserts | 2.915 K/s | 501/s |
+| 1,000 inserts per transaction | 288.8 K/s | 219.2 K/s |
+| 1,000 warmed point reads | 2.553 M/s | 467.3 K/s |
 
 These are workload- and machine-specific microbenchmark results, not a general
 performance or feature-parity claim. SwiftDB loads documents into memory when
@@ -186,6 +187,9 @@ for methodology, environment, uncertainty ranges, and limitations.
 
 ## Project status
 
-This repository is an initial implementation, not a claim of feature parity
-with SQLite or other mature databases. See `docs/ROADMAP.md` for the staged
-engineering plan and `docs/SECURITY.md` for current security limitations.
+This repository remains an experimental implementation, not a claim of feature
+parity with SQLite or other mature databases. It now includes explicit
+in-memory secondary indexes and offline compact, backup, restore, and key
+rotation tools, and a plaintext copy-on-write B+Tree format. An independent
+security audit and the remaining correctness/release gates are still required.
+See `docs/ROADMAP.md` and `docs/SECURITY.md`.
