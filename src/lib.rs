@@ -636,6 +636,7 @@ fn publish_file_copy(source: &Path, destination: &Path) -> Result<()> {
         fs::copy(source, &temp_path)?;
         let file = File::open(&temp_path)?;
         file.sync_all()?;
+        drop(file);
         publish_temp_file(&temp_path, destination)
     })();
     if result.is_err() {
