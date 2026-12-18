@@ -1,4 +1,7 @@
 /target
+**/target
+**/node_modules
+**/.next
 /data
 /.git
 /.env
