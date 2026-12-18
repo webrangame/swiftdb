@@ -634,7 +634,7 @@ fn publish_file_copy(source: &Path, destination: &Path) -> Result<()> {
     let temp_path = adjacent_temp_path(destination, "backup")?;
     let result = (|| {
         fs::copy(source, &temp_path)?;
-        let file = File::open(&temp_path)?;
+        let file = OpenOptions::new().read(true).write(true).open(&temp_path)?;
         file.sync_all()?;
         drop(file);
         publish_temp_file(&temp_path, destination)
