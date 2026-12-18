@@ -13,4 +13,8 @@ export declare function callDatabase(handle: string, request: string): Promise<s
 
 export declare function closeDatabase(handle: string): Promise<boolean>
 
+export declare function migrateToEncryptedDatabase(source: string, destination: string, key: Buffer): Promise<boolean>
+
 export declare function openDatabase(path: string): Promise<string>
+
+export declare function openEncryptedDatabase(path: string, key: Buffer): Promise<string>

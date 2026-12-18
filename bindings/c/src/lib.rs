@@ -14,7 +14,8 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use swiftdb::{Database, Error as DatabaseError, Transaction};
+use swiftdb::{Database, ENCRYPTION_KEY_SIZE, Error as DatabaseError, Transaction};
+use zeroize::Zeroizing;
 
 const ABI_VERSION: u32 = 1;
 const MAX_REQUEST_SIZE: usize = 16 * 1024 * 1024;
@@ -130,37 +131,118 @@ pub extern "C" fn swiftdb_abi_version() -> u32 {
 pub unsafe extern "C" fn swiftdb_open(path: *const c_char) -> *mut c_char {
     boundary(|| {
         let path = unsafe { read_c_string(path, "path")? };
-        let path = resolve_path(&path)?;
-        let mut registry = registry()
+        open_database(&path, None)
+    })
+}
+
+/// Open or create an authenticated, encrypted database.
+///
+/// The key must point to exactly 32 bytes and must remain stable for the
+/// lifetime of the call. The caller retains responsibility for key storage.
+///
+/// # Safety
+/// `path` must point to a readable, NUL-terminated UTF-8 C string. `key` must
+/// point to `key_len` readable bytes unless `key_len` is zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftdb_open_encrypted(
+    path: *const c_char,
+    key: *const u8,
+    key_len: usize,
+) -> *mut c_char {
+    boundary(|| {
+        let path = unsafe { read_c_string(path, "path")? };
+        let key = Zeroizing::new(unsafe { read_encryption_key(key, key_len)? });
+        open_database(&path, Some(&key[..]))
+    })
+}
+
+/// Copy a plaintext database to a new encrypted database.
+///
+/// The destination must not exist. The plaintext source is opened read-only
+/// and is never modified.
+///
+/// # Safety
+/// `source` and `destination` must point to readable, NUL-terminated UTF-8 C
+/// strings. `key` must point to `key_len` readable bytes unless `key_len` is
+/// zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swiftdb_migrate_to_encrypted(
+    source: *const c_char,
+    destination: *const c_char,
+    key: *const u8,
+    key_len: usize,
+) -> *mut c_char {
+    boundary(|| {
+        let source = resolve_path(&unsafe { read_c_string(source, "source")? })?;
+        let destination = resolve_path(&unsafe { read_c_string(destination, "destination")? })?;
+        let key = Zeroizing::new(unsafe { read_encryption_key(key, key_len)? });
+        let registry = registry()
             .lock()
             .map_err(|_| "database handle registry is poisoned".to_owned())?;
-
-        if let Some(handle) = registry.paths.get(&path).copied() {
-            let entry = registry
-                .handles
-                .get_mut(&handle)
-                .ok_or_else(|| "database handle registry is inconsistent".to_owned())?;
-            entry.references = entry
-                .references
-                .checked_add(1)
-                .ok_or_else(|| "database handle reference count overflow".to_owned())?;
-            return Ok(json!({"handle": handle}));
+        if registry.paths.contains_key(&source) || registry.paths.contains_key(&destination) {
+            return Err("cannot migrate a database that is already open".to_owned());
         }
-
-        let database = Database::open(&path).map_err(|error| error.to_string())?;
-        let handle = allocate_handle(&NEXT_HANDLE).map_err(str::to_owned)?;
-        registry.paths.insert(path.clone(), handle);
-        registry.handles.insert(
-            handle,
-            HandleEntry {
-                database,
-                path,
-                references: 1,
-                active_calls: 0,
-            },
-        );
-        Ok(json!({"handle": handle}))
+        Database::migrate_to_encrypted(&source, &destination, &key[..])
+            .map_err(|error| error.to_string())?;
+        Ok(Value::Null)
     })
+}
+
+fn open_database(path: &str, key: Option<&[u8]>) -> Result<Value, String> {
+    let path = resolve_path(path)?;
+    let mut registry = registry()
+        .lock()
+        .map_err(|_| "database handle registry is poisoned".to_owned())?;
+
+    if let Some(handle) = registry.paths.get(&path).copied() {
+        let entry = registry
+            .handles
+            .get_mut(&handle)
+            .ok_or_else(|| "database handle registry is inconsistent".to_owned())?;
+        if !entry.database.accepts_open_key(key) {
+            return Err("database is already open with a different encryption mode or key".into());
+        }
+        entry.references = entry
+            .references
+            .checked_add(1)
+            .ok_or_else(|| "database handle reference count overflow".to_owned())?;
+        return Ok(json!({"handle": handle}));
+    }
+
+    let database = match key {
+        Some(key) => Database::open_encrypted(&path, key),
+        None => Database::open(&path),
+    }
+    .map_err(|error| error.to_string())?;
+    let handle = allocate_handle(&NEXT_HANDLE).map_err(str::to_owned)?;
+    registry.paths.insert(path.clone(), handle);
+    registry.handles.insert(
+        handle,
+        HandleEntry {
+            database,
+            path,
+            references: 1,
+            active_calls: 0,
+        },
+    );
+    Ok(json!({"handle": handle}))
+}
+
+unsafe fn read_encryption_key(
+    key: *const u8,
+    key_len: usize,
+) -> Result<[u8; ENCRYPTION_KEY_SIZE], String> {
+    if key_len != ENCRYPTION_KEY_SIZE {
+        return Err(format!(
+            "encryption key must contain exactly {ENCRYPTION_KEY_SIZE} bytes"
+        ));
+    }
+    if key.is_null() {
+        return Err("encryption key must not be null".to_owned());
+    }
+    let mut copied = [0; ENCRYPTION_KEY_SIZE];
+    copied.copy_from_slice(unsafe { std::slice::from_raw_parts(key, key_len) });
+    Ok(copied)
 }
 
 /// Execute one JSON command against an open database handle.
@@ -484,6 +566,19 @@ mod tests {
         response["result"]["handle"].as_u64().unwrap()
     }
 
+    fn open_encrypted(path: &OsStr, key: &[u8]) -> u64 {
+        let path = CString::new(path.to_str().unwrap()).unwrap();
+        let response = unsafe {
+            take_response(swiftdb_open_encrypted(
+                path.as_ptr(),
+                key.as_ptr(),
+                key.len(),
+            ))
+        };
+        assert!(response["ok"].as_bool().unwrap(), "{response}");
+        response["result"]["handle"].as_u64().unwrap()
+    }
+
     #[test]
     fn c_abi_supports_open_crud_and_close() {
         assert_eq!(swiftdb_abi_version(), 1);
@@ -524,6 +619,118 @@ mod tests {
                 .as_bool()
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn encrypted_open_requires_matching_key_and_supports_crud() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("encrypted.swdb");
+        let key = [0x5a; ENCRYPTION_KEY_SIZE];
+        let wrong_key = [0xa5; ENCRYPTION_KEY_SIZE];
+        let handle = open_encrypted(path.as_os_str(), &key);
+
+        assert!(
+            unsafe {
+                call(
+                    handle,
+                    json!({
+                        "op": "insert",
+                        "collection": "users",
+                        "id": "u1",
+                        "document": {"name": "Ada"}
+                    }),
+                )
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            !unsafe {
+                take_response(swiftdb_open(
+                    CString::new(path.to_str().unwrap()).unwrap().as_ptr(),
+                ))
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+
+        let wrong_path = CString::new(path.to_str().unwrap()).unwrap();
+        assert!(
+            !unsafe {
+                take_response(swiftdb_open_encrypted(
+                    wrong_path.as_ptr(),
+                    wrong_key.as_ptr(),
+                    wrong_key.len(),
+                ))
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+        assert_eq!(open_encrypted(path.as_os_str(), &key), handle);
+        unsafe { take_response(swiftdb_close(handle)) };
+        unsafe { take_response(swiftdb_close(handle)) };
+
+        let reopened = open_encrypted(path.as_os_str(), &key);
+        assert_eq!(
+            unsafe {
+                call(
+                    reopened,
+                    json!({"op": "get", "collection": "users", "id": "u1"}),
+                )
+            }["result"],
+            json!({"found": true, "document": {"name": "Ada"}})
+        );
+        unsafe { take_response(swiftdb_close(reopened)) };
+    }
+
+    #[test]
+    fn c_abi_migrates_plaintext_to_a_new_encrypted_file() {
+        let directory = tempdir().unwrap();
+        let source_path = directory.path().join("source.swdb");
+        let destination_path = directory.path().join("encrypted.swdb");
+        let source_handle = open(source_path.as_os_str());
+        assert!(
+            unsafe {
+                call(
+                    source_handle,
+                    json!({
+                        "op": "insert",
+                        "collection": "users",
+                        "id": "u1",
+                        "document": {"name": "Ada"}
+                    }),
+                )
+            }["ok"]
+                .as_bool()
+                .unwrap()
+        );
+        unsafe { take_response(swiftdb_close(source_handle)) };
+        let source_bytes = std::fs::read(&source_path).unwrap();
+        let source = CString::new(source_path.to_str().unwrap()).unwrap();
+        let destination = CString::new(destination_path.to_str().unwrap()).unwrap();
+        let key = [0x5a; ENCRYPTION_KEY_SIZE];
+        let response = unsafe {
+            take_response(swiftdb_migrate_to_encrypted(
+                source.as_ptr(),
+                destination.as_ptr(),
+                key.as_ptr(),
+                key.len(),
+            ))
+        };
+        assert!(response["ok"].as_bool().unwrap(), "{response}");
+        assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+
+        let encrypted_handle = open_encrypted(destination_path.as_os_str(), &key);
+        assert_eq!(
+            unsafe {
+                call(
+                    encrypted_handle,
+                    json!({"op": "get", "collection": "users", "id": "u1"}),
+                )
+            }["result"],
+            json!({"found": true, "document": {"name": "Ada"}})
+        );
+        unsafe { take_response(swiftdb_close(encrypted_handle)) };
     }
 
     #[test]

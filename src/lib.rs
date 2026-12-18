@@ -1,13 +1,17 @@
 //! A small embedded JSON document database.
 //!
-//! The current on-disk format is an append-only, checksummed transaction log.
-//! Encryption, indexes, multi-process locking, and online compaction are not
-//! implemented yet.
+//! The on-disk formats are append-only transaction logs. Format v1 stores
+//! plaintext records; format v2 optionally encrypts and authenticates records
+//! with an application-supplied key. A database file is exclusively locked
+//! while open. Indexes and online compaction are not implemented yet.
 
 #![forbid(unsafe_code)]
 
+mod encryption;
 mod storage;
 
+use encryption::{EncryptionContext, EncryptionKey};
+use fs2::FileExt;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -18,6 +22,7 @@ use std::{
 };
 use thiserror::Error;
 
+pub use encryption::ENCRYPTION_KEY_SIZE;
 pub use storage::{FORMAT_VERSION, MAX_FRAME_SIZE};
 
 #[derive(Debug, Error)]
@@ -30,6 +35,18 @@ pub enum Error {
     RecordTooLarge,
     #[error("database format version {found} is not supported (supported: {supported})")]
     UnsupportedVersion { found: u16, supported: u16 },
+    #[error("database is encrypted; provide its 32-byte encryption key")]
+    EncryptionKeyRequired,
+    #[error("database is plaintext; open it without encryption or migrate it to an encrypted copy")]
+    EncryptionModeMismatch,
+    #[error("database authentication failed; the key is incorrect or the file was modified")]
+    AuthenticationFailed,
+    #[error("encryption key must contain exactly 32 bytes")]
+    InvalidEncryptionKeyLength,
+    #[error("secure random number generation failed: {0}")]
+    RandomnessUnavailable(String),
+    #[error("database encryption failed")]
+    EncryptionFailed,
     #[error("document key must contain between 1 and 1,048,576 bytes")]
     InvalidKey,
     #[error("document '{id}' already exists in collection '{collection}'")]
@@ -38,6 +55,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("database handle is unusable after a failed write; reopen it")]
     Poisoned,
+    #[error("database file is already open by another database instance")]
+    DatabaseLocked,
     #[error("database lock was poisoned")]
     LockPoisoned,
 }
@@ -53,6 +72,7 @@ struct Inner {
     file: File,
     documents: BTreeMap<String, Value>,
     next_transaction_id: u64,
+    encryption: Option<EncryptionContext>,
     poisoned: bool,
 }
 
@@ -60,24 +80,88 @@ impl Database {
     /// Open an existing database or create a new one at `path`.
     ///
     /// Do not open the same path through independent `Database` instances or
-    /// access it from another process. Clone this handle for concurrent use.
+    /// access it from another process. The file is exclusively locked until
+    /// this database and all its clones are dropped.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)?;
-        let (documents, next_transaction_id) = storage::recover(&mut file)?;
+        let file = open_database_file(path.as_ref(), false)?;
+        Self::from_file(file, None, true)
+    }
+
+    /// Open or create an authenticated, encrypted database.
+    ///
+    /// The caller must provide the same uniformly random 32-byte key every
+    /// time this database is opened. SwiftDB does not store or derive the key.
+    pub fn open_encrypted(path: impl AsRef<Path>, key: &[u8]) -> Result<Self> {
+        let key = EncryptionKey::from_bytes(key)?;
+        let file = open_database_file(path.as_ref(), false)?;
+        Self::from_file(file, Some(key), true)
+    }
+
+    /// Copy a plaintext database into a new encrypted database.
+    ///
+    /// The source is opened read-only and is never modified. The destination
+    /// must not already exist. If the copy fails after destination creation,
+    /// remove that incomplete destination before retrying.
+    pub fn migrate_to_encrypted(
+        source_path: impl AsRef<Path>,
+        encrypted_path: impl AsRef<Path>,
+        key: &[u8],
+    ) -> Result<()> {
+        let key = EncryptionKey::from_bytes(key)?;
+        let source_file = File::open(source_path)?;
+        let source = Self::from_file(source_file, None, false)?;
+        let documents = source.documents()?;
+
+        let destination_file = open_database_file(encrypted_path.as_ref(), true)?;
+        let destination = Self::from_file(destination_file, Some(key), true)?;
+        destination.transaction(|transaction| {
+            for (document_key, value) in documents {
+                transaction.put_value(document_key, value)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn from_file(
+        mut file: File,
+        key: Option<EncryptionKey>,
+        repair_incomplete_tail: bool,
+    ) -> Result<Self> {
+        FileExt::try_lock_exclusive(&file).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::WouldBlock {
+                Error::DatabaseLocked
+            } else {
+                Error::Io(error)
+            }
+        })?;
+        let recovery = storage::recover(&mut file, key, repair_incomplete_tail)?;
 
         Ok(Self {
             inner: Arc::new(Mutex::new(Inner {
                 file,
-                documents,
-                next_transaction_id,
+                documents: recovery.documents,
+                next_transaction_id: recovery.next_transaction_id,
+                encryption: recovery.encryption,
                 poisoned: false,
             })),
         })
+    }
+
+    /// Return whether this database is using encrypted storage.
+    pub fn is_encrypted(&self) -> Result<bool> {
+        Ok(self.lock()?.encryption.is_some())
+    }
+
+    #[doc(hidden)]
+    pub fn accepts_open_key(&self, key: Option<&[u8]>) -> bool {
+        let Ok(inner) = self.inner.lock() else {
+            return false;
+        };
+        match (&inner.encryption, key) {
+            (None, None) => true,
+            (Some(encryption), Some(candidate)) => encryption.key.matches(candidate),
+            _ => false,
+        }
     }
 
     /// Execute a group of document mutations atomically.
@@ -106,7 +190,12 @@ impl Database {
         if transaction_id == u64::MAX {
             return Err(Error::Corruption("transaction ID space exhausted".into()));
         }
-        let commit_result = storage::commit(&mut inner.file, transaction_id, &staged);
+        let commit_result = {
+            let Inner {
+                file, encryption, ..
+            } = &mut *inner;
+            storage::commit(file, transaction_id, &staged, encryption.as_mut())
+        };
         if let Err(error) = commit_result {
             inner.poisoned = true;
             return Err(error);
@@ -187,6 +276,24 @@ impl Database {
     fn lock(&self) -> Result<MutexGuard<'_, Inner>> {
         self.inner.lock().map_err(|_| Error::LockPoisoned)
     }
+}
+
+fn open_database_file(path: &Path, create_new: bool) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    if create_new {
+        options.create_new(true);
+    } else {
+        options.create(true).truncate(false);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+
+    Ok(options.open(path)?)
 }
 
 /// A named group of JSON documents within a database.

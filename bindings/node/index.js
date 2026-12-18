@@ -844,4 +844,6 @@ module.exports.__napiBindingTarget = __napiStampBindingTarget(nativeBinding, __n
 module.exports = nativeBinding
 module.exports.callDatabase = nativeBinding.callDatabase
 module.exports.closeDatabase = nativeBinding.closeDatabase
+module.exports.migrateToEncryptedDatabase = nativeBinding.migrateToEncryptedDatabase
 module.exports.openDatabase = nativeBinding.openDatabase
+module.exports.openEncryptedDatabase = nativeBinding.openEncryptedDatabase

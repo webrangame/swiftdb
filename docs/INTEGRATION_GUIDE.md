@@ -7,8 +7,10 @@ library for an operating system, and deploy it in a server or container.
 > builds, the Rust API, the C ABI, and the Python `ctypes` example have been
 > exercised. Windows and macOS builds are configured in CI but must be
 > confirmed by running the published workflow. Android, iOS, WebAssembly,
-> encryption, multi-process file locking, and official language SDK packages
-> are not currently supported.
+> network-filesystem locking, and most official language SDK packages are not
+> currently supported. Encryption at rest is experimental and opt-in. SwiftDB
+> takes an exclusive OS file lock where supported; network filesystems are not
+> validated.
 
 ## Contents
 
@@ -25,7 +27,7 @@ library for an operating system, and deploy it in a server or container.
 |---|---|
 | Rust | Use the `swiftdb` crate directly |
 | Python | Load the native library with `ctypes`; use the included example |
-| Node.js | Load the C ABI using Koffi or a maintained Node FFI package |
+| Node.js | Use the published `@itranga/swiftdb-node` SDK; use the C ABI for custom FFI |
 | Go | Call the C ABI using cgo |
 | PHP | Call the C ABI using PHP FFI |
 | Java | Call the C ABI using JNA or JNI |
@@ -34,8 +36,8 @@ library for an operating system, and deploy it in a server or container.
 
 Non-Rust integrations use the same Rust engine through a **versioned C ABI**
 and UTF-8 JSON messages. They do not run a SwiftDB server or communicate over
-HTTP. A Python example is included; the other language-specific SDKs are not
-published yet.
+HTTP. A Python example and the Node.js SDK are included; other
+language-specific SDKs are not published yet.
 
 ## 2. Build for your operating system
 
@@ -135,8 +137,9 @@ fn main() -> swiftdb::Result<()> {
 ```
 
 The application must create the parent directory before opening a database
-file. Clone one `Database` handle to share it between threads; do not open the
-same file through separate handles or processes.
+file. Clone one `Database` handle to share it between threads. Independent
+opens are rejected while the operating system honors SwiftDB's exclusive file
+lock.
 
 ### Python, Node.js, Go, PHP, Java, and .NET
 
@@ -171,10 +174,13 @@ library or opens the database file. Follow the sample README to build the
 matching native library, configure its path, and start the application.
 
 The sample is for single-process, self-hosted Node.js use. Its API has no
-authentication, and SwiftDB v0.1 does not support multiple processes opening
-the same database file. FFI calls are synchronous and block Node.js's event
-loop. Database contents are plaintext. Add access controls before exposing
-application routes publicly, and do not store sensitive data.
+authentication, and a second process cannot share the same database file.
+FFI calls are synchronous and block Node.js's event loop. The sample uses the
+plaintext `swiftdb_open` API. For sensitive data,
+open an encrypted database with `swiftdb_open_encrypted` and keep its 32-byte
+key in an application secret store. Add access controls before exposing
+application routes publicly; encryption does not provide authentication or
+authorization.
 
 ### JSON command examples
 
@@ -275,15 +281,21 @@ Never copy a library built for one OS or CPU architecture to another.
 - [ ] Pin the SwiftDB source to a reviewed commit or release tag and commit
       the application's `Cargo.lock`.
 - [ ] Keep the database path in a persistent, access-controlled directory.
-- [ ] Ensure only one process owns a given database file.
+- [ ] Ensure only one process owns a given database file; test file-lock
+      behavior on the deployment filesystem.
 - [ ] Handle both transport-level failures (null response pointer) and
       `{"ok":false,...}` error envelopes.
 - [ ] Free all SwiftDB response strings and close all successful handles.
 - [ ] Stop the owning application before copying a database file; online
       backup and restore tools are not implemented.
-- [ ] Keep sensitive data out of SwiftDB v0.1: database contents are plaintext.
-- [ ] Do not claim encryption, high availability, multi-process access, or
-      benchmark performance that has not been implemented and measured.
+- [ ] Use the encrypted-open API for sensitive data and keep its 32-byte key
+      outside the database, source code, and backups.
+- [ ] Treat plaintext source files and backups as sensitive after migration;
+      the encrypted copy does not erase the original or older copies.
+- [ ] Review the experimental encryption format and test key recovery before
+      relying on it for important data.
+- [ ] Do not claim production security, high availability, multi-process
+      access, or benchmark performance without validation.
 - [ ] Test restart and recovery behavior on the deployment filesystem before
       storing important data.
 
@@ -295,8 +307,9 @@ Never copy a library built for one OS or CPU architecture to another.
   joins, and a general query language are absent.
 - The append-only log has no compaction, so file size grows with updates and
   deletes.
-- There is no encryption, replication, online backup, schema migration tool,
-  inter-process lock, or remote server mode.
+- Encryption at rest is opt-in and has not been independently reviewed; there
+  is no key rotation, replication, online backup, validated network-filesystem
+  locking, or remote server mode.
 - A successful `sync_data` is subject to the operating system, filesystem, and
   storage hardware's durability semantics.
 - The ABI is version 1 and pre-1.0; compatibility changes will be versioned

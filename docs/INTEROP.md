@@ -17,6 +17,13 @@ The functions are:
 ```c
 uint32_t swiftdb_abi_version(void);
 char *swiftdb_open(const char *path_utf8);
+char *swiftdb_open_encrypted(const char *path_utf8,
+                             const uint8_t *key,
+                             size_t key_len);
+char *swiftdb_migrate_to_encrypted(const char *source_path_utf8,
+                                   const char *destination_path_utf8,
+                                   const uint8_t *key,
+                                   size_t key_len);
 char *swiftdb_call(uint64_t handle, const char *request_json_utf8);
 char *swiftdb_close(uint64_t handle);
 void swiftdb_string_free(char *response);
@@ -28,6 +35,15 @@ Every `char *` returned by SwiftDB must be freed exactly once with
 returns a numeric, process-local handle in `result.handle`. Close each
 successful open once. Calls are synchronous. Do not retain or serialize
 handles across process runs.
+
+`swiftdb_open` uses the plaintext format. For encryption at rest, call
+`swiftdb_open_encrypted` with exactly 32 uniformly random key bytes. Keep the
+key outside the database and store it in an application secret store. The
+explicit `swiftdb_migrate_to_encrypted` operation writes to a new destination,
+refuses to overwrite an existing destination, and leaves its plaintext source
+unchanged. If migration fails after creating the destination, remove the
+incomplete destination before retrying. Encrypted files must be reopened with
+the same key; wrong keys and modified records fail authentication.
 
 ## Request contract
 
@@ -94,6 +110,10 @@ language wrapper shipped in this repository.
 The C ABI crate can produce `.so`, `.dylib`, `.dll`, and static-library outputs
 for supported Rust targets. A native binary must be built and distributed for
 each OS/CPU target; a Linux library cannot be loaded by Windows or macOS.
-Mobile packaging, WebAssembly, and published language packages are not yet
-implemented. Database files are currently plaintext and must not contain
-sensitive data.
+Mobile packaging, WebAssembly, and most language packages are not yet
+implemented. Plaintext storage remains available for compatibility; use the
+encrypted-open function when files need encryption at rest. Encryption does
+not add user authentication, authorization, shared multi-process access, key
+recovery, or secure deletion. SwiftDB takes an exclusive OS file lock to reject
+competing opens; the lock is advisory and network filesystems are not
+validated. See [`docs/SECURITY.md`](SECURITY.md) for operational limitations.

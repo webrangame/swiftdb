@@ -12,10 +12,15 @@ exclude = ["bindings/node"]
 resolver = "2"
 
 [dependencies]
+chacha20poly1305 = "0.10.1"
 crc32c = "0.6"
+fs2 = "0.4"
+getrandom = "0.2.16"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+subtle = "2.6.1"
 thiserror = "2"
+zeroize = "1.8.2"
 
 [dev-dependencies]
 tempfile = "3"

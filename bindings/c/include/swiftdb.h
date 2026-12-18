@@ -1,6 +1,7 @@
 #ifndef SWIFTDB_H
 #define SWIFTDB_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -18,6 +19,25 @@ uint32_t swiftdb_abi_version(void);
  * The path must be a NUL-terminated UTF-8 string.
  */
 char *swiftdb_open(const char *path);
+
+/*
+ * Open or create an authenticated, encrypted database.
+ * The key must point to exactly SWIFTDB_ENCRYPTION_KEY_SIZE bytes.
+ * The caller is responsible for key storage and must not persist it in the
+ * database or source code.
+ */
+#define SWIFTDB_ENCRYPTION_KEY_SIZE 32u
+char *swiftdb_open_encrypted(const char *path, const uint8_t *key, size_t key_len);
+
+/*
+ * Copy a plaintext database to a new encrypted file. The destination must not
+ * exist; the source is opened read-only and left unchanged.
+ */
+char *swiftdb_migrate_to_encrypted(
+    const char *source,
+    const char *destination,
+    const uint8_t *key,
+    size_t key_len);
 
 /*
  * Execute a JSON request using the returned numeric handle.

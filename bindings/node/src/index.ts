@@ -1,10 +1,15 @@
+import { Buffer } from "node:buffer";
 import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
   callDatabase,
   closeDatabase,
+  migrateToEncryptedDatabase,
   openDatabase,
+  openEncryptedDatabase,
 } from "../index.js";
+
+export const ENCRYPTION_KEY_SIZE = 32;
 
 export interface StoredDocument<T> {
   id: string;
@@ -28,6 +33,34 @@ export class Database {
     await mkdir(dirname(databasePath), { recursive: true });
     const handle = await openDatabase(databasePath);
     return new Database(handle);
+  }
+
+  static async openEncrypted(path: string, key: Uint8Array): Promise<Database> {
+    const databasePath = resolve(path);
+    await mkdir(dirname(databasePath), { recursive: true });
+    const encryptionKey = copyEncryptionKey(key);
+    try {
+      const handle = await openEncryptedDatabase(databasePath, encryptionKey);
+      return new Database(handle);
+    } finally {
+      encryptionKey.fill(0);
+    }
+  }
+
+  static async migrateToEncrypted(
+    sourcePath: string,
+    destinationPath: string,
+    key: Uint8Array,
+  ): Promise<void> {
+    const source = resolve(sourcePath);
+    const destination = resolve(destinationPath);
+    await mkdir(dirname(destination), { recursive: true });
+    const encryptionKey = copyEncryptionKey(key);
+    try {
+      await migrateToEncryptedDatabase(source, destination, encryptionKey);
+    } finally {
+      encryptionKey.fill(0);
+    }
   }
 
   collection<T = unknown>(name: string): Collection<T> {
@@ -78,6 +111,13 @@ export class Database {
     );
     return operation;
   }
+}
+
+function copyEncryptionKey(key: Uint8Array): Buffer {
+  if (!(key instanceof Uint8Array) || key.byteLength !== ENCRYPTION_KEY_SIZE) {
+    throw new RangeError(`Encryption key must contain exactly ${ENCRYPTION_KEY_SIZE} bytes`);
+  }
+  return Buffer.from(key);
 }
 
 export class Collection<T = unknown> {

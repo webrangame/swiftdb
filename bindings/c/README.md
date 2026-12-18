@@ -32,6 +32,24 @@ database work runs on the calling thread.
 - Handles are process-local and must not be persisted or used in another process.
 - Input C strings must be NUL-terminated UTF-8.
 
+## Encrypted databases
+
+`swiftdb_open` continues to open plaintext databases. Use
+`swiftdb_open_encrypted` to open or create an encrypted database; it requires
+exactly `SWIFTDB_ENCRYPTION_KEY_SIZE` (32) key bytes. The caller must generate
+and store the key outside the database. Do not pass passwords directly as
+keys.
+
+Use `swiftdb_migrate_to_encrypted` to copy a plaintext database into a new
+encrypted file. The destination must not exist, and the migration leaves the
+source unchanged. If migration fails after creating the destination, remove
+that incomplete destination before retrying.
+
+Opening an encrypted file without its key, or opening a plaintext file with
+the encrypted API, returns an error; SwiftDB never silently converts formats.
+See [`docs/FILE_FORMAT.md`](../../docs/FILE_FORMAT.md) and
+[`docs/SECURITY.md`](../../docs/SECURITY.md) for key handling and format details.
+
 Errors use the same JSON envelope as successful results. No Rust panic is
 allowed to unwind across the ABI. ABI version 1 is pre-1.0 and may change with
 explicit versioning before SwiftDB 1.0.

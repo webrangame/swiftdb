@@ -66,12 +66,15 @@ npm run start
   provide it as part of the server image; do not copy a library built for a
   different platform.
 - Run one application process against a database file. SwiftDB v0.1 does not
-  provide multiprocess file locking, so do not mount one database file into
+  use one application process per database file. SwiftDB's exclusive OS lock
+  rejects competing opens where supported; do not mount a database file into
   multiple Next.js workers, containers, or serverless instances.
 - FFI calls are synchronous and block the Node.js event loop. This sample is
   for small local workloads, not latency-sensitive or high-throughput traffic.
+- This sample opens a plaintext database. For sensitive data, use the
+  encrypted-open C API and keep its 32-byte key in an application secret
+  store. Encryption does not provide API authentication or authorization.
 - Protect the API with authentication and authorization before any public
-  deployment. Database contents are plaintext; do not store sensitive data.
-  Use suitable backups and access controls for the database file.
+  deployment. Use suitable backups and access controls for database files.
 - Read the [integration guide](../../docs/INTEGRATION_GUIDE.md) and
   [language interop notes](../../docs/INTEROP.md) for platform and ABI details.

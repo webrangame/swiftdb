@@ -5,10 +5,12 @@ backed by SwiftDB's existing C ABI. Database operations run in Node's libuv
 worker pool, so synchronous storage work does not block the JavaScript event
 loop.
 
-> **Experimental:** SwiftDB is version 0.1. Database files are plaintext, and
-> one process must own each database file. Do not store sensitive data or use
-> this package for a public service without adding application-level access
-> controls.
+> **Experimental:** SwiftDB is version 0.1. `Database.open` stores data in
+> plaintext; use `Database.openEncrypted` for authenticated encryption at rest.
+> SwiftDB takes an exclusive OS file lock where supported; use one process per
+> database file. Encryption does not provide
+> application authentication or authorization, which public services must
+> implement separately.
 
 ## Install
 
@@ -45,16 +47,69 @@ try {
 include `insert`, `replace`, `update`, `get`, `delete`, `list`, and `find`.
 Calls are asynchronous and serialized per database handle.
 
+## Encrypted storage
+
+Encrypted databases require a uniformly random 32-byte key supplied by your
+application. Store that key separately from the database, such as in an
+operating-system secret store or managed key service. Do not commit it, put it
+in the database, or generate a new key each time the application starts.
+Losing the key makes the database unrecoverable.
+
+This example reads a base64-encoded key supplied by the deployment
+environment. In production, provide it through your secret-management system:
+
+```ts
+import { Buffer } from "node:buffer";
+import { Database, ENCRYPTION_KEY_SIZE } from "@itranga/swiftdb-node";
+
+const encodedKey = process.env.SWIFTDB_KEY_BASE64;
+if (!encodedKey) {
+  throw new Error("SWIFTDB_KEY_BASE64 is required");
+}
+
+const key = Buffer.from(encodedKey, "base64");
+if (key.length !== ENCRYPTION_KEY_SIZE) {
+  throw new Error(`SwiftDB keys must contain ${ENCRYPTION_KEY_SIZE} bytes`);
+}
+
+const db = await Database.openEncrypted("./data/private.swdb", key);
+try {
+  const users = db.collection<{ email: string }>("users");
+  await users.insert("user-1", { email: "ada@example.com" });
+} finally {
+  await db.close();
+  key.fill(0);
+}
+```
+
+Encryption is opt-in. Existing plaintext databases are not changed when opened
+with `openEncrypted`; migrate them explicitly to a new destination:
+
+```ts
+await Database.migrateToEncrypted(
+  "./data/app.swdb",
+  "./data/app.encrypted.swdb",
+  key,
+);
+```
+
+The migration refuses to overwrite an existing destination and leaves the
+plaintext source untouched. Verify the encrypted copy before switching the
+application to it, then protect or securely retire the plaintext source and
+its backups. See the [security notes](../../docs/SECURITY.md) for limitations.
+
 ## Platform support
 
 The initial native build targets are Linux x64 (glibc), macOS x64, macOS
 arm64, and Windows x64 (MSVC). Other operating systems, CPU architectures,
 Linux musl, mobile, and WebAssembly are not supported by this package yet.
 
-Do not open one database file from multiple processes, containers, or
-serverless instances. Keep the file on persistent local storage. See the
+Use one process per database file. Competing opens fail while the OS honors the
+exclusive lock; network filesystems are not validated. Keep the file on
+persistent local storage. See the
 [SwiftDB integration guide](https://github.com/webrangame/swiftdb/blob/main/docs/INTEGRATION_GUIDE.md)
-for the current engine limitations.
+for the current engine limitations. File encryption does not replace
+authentication, authorization, or secure key management.
 
 ## Build and test from source
 
