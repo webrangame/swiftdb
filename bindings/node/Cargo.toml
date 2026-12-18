@@ -1,0 +1,28 @@
+[package]
+name = "swiftdb_node"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+description = "Node-API bindings for the SwiftDB embedded document database"
+
+[workspace]
+members = ["."]
+resolver = "2"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", features = ["napi8"] }
+napi-derive = "3"
+serde_json = "1"
+swiftdb-ffi = { path = "../c" }
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"

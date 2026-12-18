@@ -5,12 +5,13 @@ It currently provides collections, document IDs, typed CRUD, transactions,
 top-level field equality scans, a small command-line interface, and a
 checksummed append-only transaction log. A versioned C ABI with JSON messages
 lets native FFI clients in Python, Node.js, Go, PHP, Java, and .NET use the
-same engine. A Python example is included; official per-language SDK packages
-are not published yet. It aims to provide familiar local
-database persistence without SQL: collections and JSON documents replace
-tables and rows. SwiftDB does not wrap SQLite. It is not yet production-ready:
-encryption, indexed queries, multi-process locking, compaction, and a
-copy-on-write B+Tree are not implemented.
+same engine. A Python example is included, and an unpublished experimental
+Node.js package is documented in [`bindings/node`](bindings/node/README.md).
+Other official per-language SDK packages are not published yet. It aims to
+provide familiar local database persistence without SQL: collections and JSON
+documents replace tables and rows. SwiftDB does not wrap SQLite. It is not yet
+production-ready: encryption, indexed queries, multi-process locking,
+compaction, and a copy-on-write B+Tree are not implemented.
 
 ## Requirements
 

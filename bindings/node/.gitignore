@@ -1,0 +1,9 @@
+target/
+node_modules/
+dist/
+*.node
+*.tsbuildinfo
+npm/
+coverage/
+*.tgz
+.npmrc

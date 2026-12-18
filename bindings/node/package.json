@@ -1,0 +1,68 @@
+{
+  "name": "@itranga/swiftdb-node",
+  "version": "0.1.0",
+  "description": "Typed Node.js API for the SwiftDB embedded document database",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/webrangame/swiftdb.git",
+    "directory": "bindings/node"
+  },
+  "homepage": "https://github.com/webrangame/swiftdb#readme",
+  "bugs": {
+    "url": "https://github.com/webrangame/swiftdb/issues"
+  },
+  "keywords": [
+    "swiftdb",
+    "database",
+    "document-database",
+    "embedded-database",
+    "rust",
+    "napi"
+  ],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "index.js",
+    "index.d.ts",
+    "*.node",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "napi": {
+    "binaryName": "swiftdb-node",
+    "targets": [
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
+  "scripts": {
+    "build": "npm run build:native && npm run build:typescript",
+    "build:native": "napi build --platform --release",
+    "build:typescript": "tsc --project tsconfig.json",
+    "typecheck": "tsc --project tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.12.0",
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  }
+}
