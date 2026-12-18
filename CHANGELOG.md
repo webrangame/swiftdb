@@ -8,6 +8,11 @@ Before 1.0, breaking changes may occur and must be documented here.
 - Correct the Node.js package and sample README security notices to describe
   opt-in encryption and the current pre-1.0 status.
 
+## 0.2.2 - 2026-12-18
+
+- Fix Windows file-lock contention detection for concurrent database access.
+- Align the generated Node.js native loader with the package version.
+
 ## 0.2.0 - 2026-12-18
 
 - Opt-in authenticated encryption for database records, plus explicit

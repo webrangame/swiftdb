@@ -38,7 +38,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --omit=optional
       - name: Build and test
         run: npm test
       - name: Upload native binary
@@ -47,6 +47,14 @@ jobs:
         with:
           name: native-${{ matrix.target }}
           path: bindings/node/*.node
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload generated loader
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-loader
+          path: bindings/node/index.js
           if-no-files-found: error
           retention-days: 1
 
@@ -72,7 +80,7 @@ jobs:
         run: |
           node -e 'if (process.env.GITHUB_REF_NAME !== "v" + require("./package.json").version) throw new Error("Release tag must match package.json version")'
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --omit=optional
       - name: Build TypeScript
         run: npm run build:typescript
       - name: Download native binaries
@@ -81,11 +89,18 @@ jobs:
           pattern: native-*
           merge-multiple: true
           path: bindings/node/artifacts
+      - name: Download generated loader
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-loader
+          path: bindings/node
       - name: Prepare platform packages
         run: |
           npm exec -- napi create-npm-dirs
           npm exec -- napi artifacts --output-dir artifacts
       - name: Publish platform packages
+        env:
+          npm_config_provenance: "true"
         run: npm exec -- napi pre-publish --tag-style npm --no-gh-release
       - name: Publish package
         run: npm publish --provenance --access public
