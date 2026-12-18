@@ -119,7 +119,7 @@ impl Database {
         key: &[u8],
     ) -> Result<()> {
         let key = EncryptionKey::from_bytes(key)?;
-        let source_file = File::open(&source_path)?;
+        let source_file = open_database_file(source_path.as_ref(), false)?;
         let source = Self::from_file(source_file, None, false)?;
         let documents = source.snapshot_for_rewrite()?;
 
@@ -178,7 +178,7 @@ impl Database {
         key: &[u8],
     ) -> Result<()> {
         let key = EncryptionKey::from_bytes(key)?;
-        let source_file = File::open(&source_path)?;
+        let source_file = open_database_file(source_path.as_ref(), false)?;
         let source = Self::from_file(source_file, Some(key), false)?;
         drop(source);
         publish_file_copy(source_path.as_ref(), backup_path.as_ref())
@@ -191,7 +191,7 @@ impl Database {
         key: &[u8],
     ) -> Result<()> {
         let key = EncryptionKey::from_bytes(key)?;
-        let backup_file = File::open(&backup_path)?;
+        let backup_file = open_database_file(backup_path.as_ref(), false)?;
         let backup = Self::from_file(backup_file, Some(key), false)?;
         drop(backup);
         publish_file_copy(backup_path.as_ref(), destination_path.as_ref())
@@ -199,7 +199,7 @@ impl Database {
 
     /// Copy a verified plaintext database to a new backup file.
     pub fn backup(source_path: impl AsRef<Path>, backup_path: impl AsRef<Path>) -> Result<()> {
-        let source_file = File::open(&source_path)?;
+        let source_file = open_database_file(source_path.as_ref(), false)?;
         let source = Self::from_file(source_file, None, false)?;
         drop(source);
         publish_file_copy(source_path.as_ref(), backup_path.as_ref())
@@ -210,7 +210,7 @@ impl Database {
         backup_path: impl AsRef<Path>,
         destination_path: impl AsRef<Path>,
     ) -> Result<()> {
-        let backup_file = File::open(&backup_path)?;
+        let backup_file = open_database_file(backup_path.as_ref(), false)?;
         let backup = Self::from_file(backup_file, None, false)?;
         drop(backup);
         publish_file_copy(backup_path.as_ref(), destination_path.as_ref())
@@ -225,7 +225,7 @@ impl Database {
     ) -> Result<()> {
         let old_key = EncryptionKey::from_bytes(old_key)?;
         let new_key = EncryptionKey::from_bytes(new_key)?;
-        let source_file = File::open(source_path)?;
+        let source_file = open_database_file(source_path.as_ref(), false)?;
         let source = Self::from_file(source_file, Some(old_key), false)?;
         let documents = source.snapshot_for_rewrite()?;
         drop(source);
@@ -259,7 +259,7 @@ impl Database {
     pub fn compact_encrypted(path: impl AsRef<Path>, key: &[u8]) -> Result<()> {
         let key = EncryptionKey::from_bytes(key)?;
         let database_path = path.as_ref();
-        let source_file = File::open(database_path)?;
+        let source_file = open_database_file(database_path, false)?;
         let source = Self::from_file(source_file, Some(key.clone()), false)?;
         let documents = source.snapshot_for_rewrite()?;
         drop(source);
@@ -286,7 +286,7 @@ impl Database {
     /// Rebuild a closed plaintext database into fixed-size copy-on-write pages.
     pub fn compact(path: impl AsRef<Path>) -> Result<()> {
         let database_path = path.as_ref();
-        let source_file = File::open(database_path)?;
+        let source_file = open_database_file(database_path, false)?;
         let source = Self::from_file(source_file, None, false)?;
         let documents = source.snapshot_for_rewrite()?;
         drop(source);
