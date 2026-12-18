@@ -5,13 +5,14 @@ It currently provides collections, document IDs, typed CRUD, transactions,
 top-level field equality scans, a small command-line interface, and a
 checksummed append-only transaction log. A versioned C ABI with JSON messages
 lets native FFI clients in Python, Node.js, Go, PHP, Java, and .NET use the
-same engine. A Python example is included, and an unpublished experimental
-Node.js package is documented in [`bindings/node`](bindings/node/README.md).
-Other official per-language SDK packages are not published yet. It aims to
-provide familiar local database persistence without SQL: collections and JSON
-documents replace tables and rows. SwiftDB does not wrap SQLite. It is not yet
-production-ready: encryption, indexed queries, multi-process locking,
-compaction, and a copy-on-write B+Tree are not implemented.
+same engine. A Python example is included, and the experimental Node.js SDK is
+documented in [`bindings/node`](bindings/node/README.md); its npm package has
+not yet been published. Other official per-language SDK packages are not
+published yet. SwiftDB aims to provide familiar local database persistence
+without SQL: collections and JSON documents replace tables and rows. SwiftDB
+does not wrap SQLite. It is not yet production-ready: encryption, indexed
+queries, multi-process locking, compaction, and a copy-on-write B+Tree are not
+implemented.
 
 ## Requirements
 
@@ -115,28 +116,52 @@ fn main() -> swiftdb::Result<()> {
 }
 ```
 
+## Node.js (npm)
+
+SwiftDB includes an experimental, typed Node.js SDK backed by a Rust
+Node-API add-on. Its database methods are asynchronous, and published releases
+include prebuilt binaries for Linux x64 (glibc), macOS x64/arm64, and Windows
+x64 (MSVC). Installing the package does not require Rust or a C compiler.
+
+> **npm availability:** `@itranga/swiftdb-node` has not yet been published to
+> npm. The install command below will work after the first npm release.
+
+Install it in your Node.js project:
+
+```sh
+npm install @itranga/swiftdb-node
+```
+
+Save this example as `app.mjs` and run it with Node.js 20.9 or newer:
+
+```js
+import { Database } from "@itranga/swiftdb-node";
+
+const db = await Database.open("./data/app.swdb");
+
+try {
+  const users = db.collection("users");
+  await users.insert("user:1", { name: "Ada", active: true });
+
+  const user = await users.get("user:1");
+  const activeUsers = await users.find("active", true);
+
+  console.log(user);
+  console.log(activeUsers);
+} finally {
+  await db.close();
+}
+```
+
+`Database.open` creates the parent directory when needed. Documents are stored
+as JSON, and `find` scans a collection for top-level field equality; it does
+not use a secondary index. Keep each database file on persistent local storage
+and open it from only one process at a time. See the
+[Node.js SDK guide](bindings/node/README.md) for the full API, platform
+requirements, and build instructions.
+
 ## Project status
 
 This repository is an initial implementation, not a claim of feature parity
 with SQLite or other mature databases. See `docs/ROADMAP.md` for the staged
 engineering plan and `docs/SECURITY.md` for current security limitations.
-
-## Publishing on GitHub
-
-The project has not been published yet. Create an **empty public** GitHub
-repository named `swiftdb` (do not initialize it with another README, license,
-or gitignore; this local project already has those files), then connect this
-folder to that repository:
-
-```sh
-git init -b main
-git add .
-git commit -m "Initial SwiftDB Rust document database"
-git remote add origin https://github.com/<YOUR-USERNAME>/swiftdb.git
-git push -u origin main
-```
-
-Replace `<YOUR-USERNAME>` with your GitHub account. The project includes both
-complete license texts and declares `MIT OR Apache-2.0`. Then enable branch
-protection for `main` and require the Rust CI checks before merging. See
-`docs/GITHUB_RELEASE.md`.
