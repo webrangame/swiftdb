@@ -21,6 +21,19 @@ const MAX_REQUEST_SIZE: usize = 16 * 1024 * 1024;
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
 static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
 
+fn allocate_handle(counter: &AtomicU64) -> Result<u64, &'static str> {
+    let mut handle = counter.load(Ordering::Relaxed);
+    loop {
+        let next = handle
+            .checked_add(1)
+            .ok_or("database handle space exhausted")?;
+        match counter.compare_exchange_weak(handle, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(handle),
+            Err(current) => handle = current,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Registry {
     handles: HashMap<u64, HandleEntry>,
@@ -135,11 +148,7 @@ pub unsafe extern "C" fn swiftdb_open(path: *const c_char) -> *mut c_char {
         }
 
         let database = Database::open(&path).map_err(|error| error.to_string())?;
-        let handle = NEXT_HANDLE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
-                next.checked_add(1)
-            })
-            .map_err(|_| "database handle space exhausted".to_owned())?;
+        let handle = allocate_handle(&NEXT_HANDLE).map_err(str::to_owned)?;
         registry.paths.insert(path.clone(), handle);
         registry.handles.insert(
             handle,
@@ -592,5 +601,16 @@ mod tests {
     fn null_arguments_return_json_errors() {
         let response = unsafe { take_response(swiftdb_open(ptr::null())) };
         assert!(!response["ok"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn handle_allocator_reports_exhaustion_without_wrapping() {
+        let counter = AtomicU64::new(u64::MAX - 1);
+        assert_eq!(allocate_handle(&counter), Ok(u64::MAX - 1));
+        assert_eq!(
+            allocate_handle(&counter),
+            Err("database handle space exhausted")
+        );
+        assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
     }
 }
