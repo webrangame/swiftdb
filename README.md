@@ -168,6 +168,22 @@ plaintext databases can be copied to a new encrypted file with
 authentication or authorization, and it has not received an independent
 security review.
 
+## Benchmark summary
+
+A local Rust API comparison with SQLite, run on 2026-12-18, measured:
+
+| Workload | SwiftDB | SQLite |
+| --- | ---: | ---: |
+| 32 independent durable inserts | 3.006 K/s | 547/s |
+| 1,000 inserts per transaction | 396.4 K/s | 348.9 K/s |
+| 1,000 warmed point reads | 4.478 M/s | 401.7 K/s |
+
+These are workload- and machine-specific microbenchmark results, not a general
+performance or feature-parity claim. SwiftDB loads documents into memory when
+opened, so the warmed-read result is not comparable to cold-start or
+larger-than-memory workloads. See the [full benchmark report](docs/BENCHMARKS.md)
+for methodology, environment, uncertainty ranges, and limitations.
+
 ## Project status
 
 This repository is an initial implementation, not a claim of feature parity

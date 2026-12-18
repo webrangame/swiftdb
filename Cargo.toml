@@ -23,7 +23,13 @@ thiserror = "2"
 zeroize = "1.8.2"
 
 [dev-dependencies]
+criterion = "0.5.1"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
 tempfile = "3"
+
+[[bench]]
+name = "sqlite_comparison"
+harness = false
 
 [profile.release]
 lto = "thin"
