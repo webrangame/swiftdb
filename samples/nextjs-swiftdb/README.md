@@ -4,9 +4,10 @@ This runnable Next.js App Router sample uses SwiftDB through its native C ABI.
 The browser talks to API routes; only the Node.js server loads the native
 library or opens the database file.
 
-> **Experimental:** SwiftDB is version 0.1. The sample is for local development
-> and single-process, self-hosted Node.js deployments. The API has no
-> authentication or authorization and must not be exposed publicly as-is.
+> **Experimental:** SwiftDB is an early-stage, pre-1.0 database. This sample is
+> for local development and single-process, self-hosted Node.js deployments.
+> The API has no authentication or authorization and must not be exposed
+> publicly as-is.
 
 ## Requirements
 

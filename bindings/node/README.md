@@ -5,12 +5,13 @@ backed by SwiftDB's existing C ABI. Database operations run in Node's libuv
 worker pool, so synchronous storage work does not block the JavaScript event
 loop.
 
-> **Experimental:** SwiftDB is version 0.1. `Database.open` stores data in
-> plaintext; use `Database.openEncrypted` for authenticated encryption at rest.
-> SwiftDB takes an exclusive OS file lock where supported; use one process per
-> database file. Encryption does not provide
-> application authentication or authorization, which public services must
-> implement separately.
+> **Experimental:** SwiftDB is an early-stage, pre-1.0 database. `Database.open`
+> stores data in plaintext by default; use `Database.openEncrypted` with a
+> securely managed 32-byte key for authenticated encryption at rest. Encryption
+> has not been independently audited. SwiftDB takes an exclusive OS file lock
+> where supported; use one process per database file. Encryption does not
+> provide application authentication or authorization, which public services
+> must implement separately.
 
 ## Install
 
@@ -129,6 +130,6 @@ The native addon calls the versioned SwiftDB C ABI; see
 Releases are built and runtime-tested on Linux x64, macOS x64/arm64, and
 Windows x64 by `.github/workflows/node.yml`. To publish, configure npm Trusted
 Publishing for the `webrangame/swiftdb` repository and the `Node.js package`
-workflow, then push a version tag matching `package.json` (for example
-`v0.1.0`). The workflow publishes the platform packages first and the root
-package second; it does not store a long-lived npm token.
+workflow, then push a tag matching `v` plus the version in `package.json`. The
+workflow publishes the platform packages first and the root package second; it
+does not store a long-lived npm token.

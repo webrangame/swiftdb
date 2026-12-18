@@ -3,6 +3,11 @@
 This project follows semantic versioning once a stable public API is declared.
 Before 1.0, breaking changes may occur and must be documented here.
 
+## 0.2.1 - 2026-12-18
+
+- Correct the Node.js package and sample README security notices to describe
+  opt-in encryption and the current pre-1.0 status.
+
 ## 0.2.0 - 2026-12-18
 
 - Opt-in authenticated encryption for database records, plus explicit
