@@ -13,7 +13,7 @@ Before 1.0, breaking changes may occur and must be documented here.
 - Fix Windows file-lock contention detection for concurrent database access.
 - Align the generated Node.js native loader with the package version.
 
-## 0.2.3 - Unreleased
+## 0.2.3 - 2026-12-19
 
 - Add persistent indexes, copy-on-write page-tree compaction, and encrypted
   backup, restore, and key-rotation operations to the Rust and C APIs.
